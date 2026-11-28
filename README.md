@@ -8,7 +8,8 @@ Affiche aussi la place libre du disque et, si vous le voulez, le pourcentage res
 Claude. Gratuit, licence MIT. Aucune autorisation pour l'essentiel, aucune télémétrie. Accès réseau : la recherche de
 mises à jour (Sparkle, depuis les Releases de ce dépôt) ; et, seulement si l'option Claude est activée, Claude Code
 (qui doit être installé et connecté) interroge Anthropic pour Valance toutes les 10 minutes, avec sa propre
-connexion : Valance ne lit aucun jeton et n'envoie aucun message au modèle.
+connexion : Valance ne lit aucun jeton et n'envoie aucun message au modèle. Claude Code tourne alors avec les autorisations
+de Valance : Valance ne lance qu'un binaire signé par Anthropic, sans serveurs MCP, réglages ni hooks.
 
 ## Installer
 
