@@ -27,7 +27,8 @@ La CI lance l'app 10 s et un parcours automatique (`VALANCE_AUTOTEST=1`) pour at
 ## V6 — Valance range lui-même les icônes (remplace V4)
 Besoin : choisir les icônes dans les réglages. Un changement de section dans Réglages → Icônes ⌘-glisse l'icône
 (`CGEvent`, Accessibilité) juste à droite de la flèche ou juste à gauche d'un séparateur, barre tout révélée, puis remet le
-curseur et vérifie (deux nouveaux essais au plus). Jamais en tâche de fond. Positions ramenées sur la barre du plus large
+curseur et vérifie (deux nouveaux essais au plus). À l'origine jamais en tâche de fond ; depuis V18 (encoche) et
+les rangements en attente d'un écran, aussi sans geste, mais jamais bouton de souris enfoncé ni menu ouvert. Positions ramenées sur la barre du plus large
 écran avant toute comparaison (l'Accessibilité situe chaque app sur l'écran de son choix) ; on glisse sur cette barre-là.
 
 ## V7 — Écran à encoche seul : dépôt sous l'encoche, flèche cachée signalée
