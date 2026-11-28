@@ -1,4 +1,5 @@
 import AppKit
+import Security
 import SocleCore
 import ValanceCoeur
 
@@ -144,16 +145,35 @@ enum LecteurClaudeCode {
         let maison = FileManager.default.homeDirectoryForCurrentUser.path
         return ["\(maison)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude", "\(maison)/.claude/local/claude"]
             .first { FileManager.default.isExecutableFile(atPath: $0) }
-            .map { URL(fileURLWithPath: $0) }
+            .map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() }
+    }
+
+    /// Équipe Anthropic qui signe Claude Code. Le programme lancé hérite des autorisations de Valance (Accessibilité,
+    /// Enregistrement de l'écran) : on n'exécute qu'un binaire dont la signature Apple désigne cette équipe.
+    static let equipeAnthropic = "Q6L2SF6YDW"
+
+    static func signatureValide(_ url: URL) -> Bool {
+        var code: SecStaticCode?
+        var exigence: SecRequirement?
+        let texte = "anchor apple generic and certificate leaf[subject.OU] = \"\(equipeAnthropic)\""
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(texte as CFString, [], &exigence) == errSecSuccess, let exigence else { return false }
+        return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), exigence) == errSecSuccess
     }
 
     static func utilisation() -> Result<UtilisationClaude, ErreurClaude> {
         guard let exe = executable() else {
             return .failure(ErreurClaude(message: "Claude Code introuvable : installez-le pour voir l'utilisation de Claude."))
         }
+        guard signatureValide(exe) else {
+            return .failure(ErreurClaude(message: "Claude Code trouvé, mais sa signature n'est pas celle d'Anthropic : Valance ne le lance pas."))
+        }
         let p = Process()
         p.executableURL = exe
-        p.arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+        // Ni serveurs MCP, ni réglages (donc ni hooks) : seul le relevé d'utilisation est demandé. Environnement réduit.
+        p.arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                       "--strict-mcp-config", "--setting-sources", ""]
+        p.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         p.currentDirectoryURL = FileManager.default.temporaryDirectory
         let entree = Pipe(), sortie = Pipe()
         p.standardInput = entree
@@ -164,9 +184,12 @@ enum LecteurClaudeCode {
         }
         let demandes = [#"{"type":"control_request","request_id":"init","request":{"subtype":"initialize"}}"#,
                         #"{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage"}}"#]
-        entree.fileHandleForWriting.write(Data((demandes.joined(separator: "\n") + "\n").utf8))
+        try? entree.fileHandleForWriting.write(contentsOf: Data((demandes.joined(separator: "\n") + "\n").utf8))
         let echeance = DispatchTime.now() + 30
+        let numero = p.processIdentifier
         DispatchQueue.global().asyncAfter(deadline: echeance) { if p.isRunning { p.terminate() } }
+        // SIGTERM ignoré : SIGKILL, pour que la sortie se ferme et que la lecture ci-dessous rende la main.
+        DispatchQueue.global().asyncAfter(deadline: echeance + 3) { if p.isRunning { kill(numero, SIGKILL) } }
         defer {
             if p.isRunning { p.terminate() }
             try? entree.fileHandleForWriting.close()

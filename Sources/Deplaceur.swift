@@ -2,8 +2,9 @@ import CoreGraphics
 
 /// ⌘-glisser simulé d'une icône de la barre (V6, remplace V4) : appui ⌘ sur l'icône, glisser en quelques pas,
 /// relâcher sur la cible, puis curseur remis où il était. Événements publics `CGEvent` ; macOS les accepte si
-/// Valance a l'Accessibilité. Ne sert que quand l'utilisateur change une section dans les réglages, jamais en tâche
-/// de fond.
+/// Valance a l'Accessibilité. Sert quand l'utilisateur change une section dans les réglages, et aussi sans geste de
+/// sa part (encoche, V18 ; rangements en attente d'un écran) : ces appels automatiques attendent qu'aucun bouton de
+/// souris ne soit enfoncé ni aucun menu ouvert.
 @MainActor
 enum Deplaceur {
     static func glisser(de depart: CGPoint, a arrivee: CGPoint, lent: Bool = false) async {

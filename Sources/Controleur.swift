@@ -39,6 +39,7 @@ final class Controleur {
     private(set) var temporaires: [String] = UserDefaults.standard.stringArray(forKey: "valance.temporaires.v1") ?? [] {
         didSet { UserDefaults.standard.set(temporaires, forKey: "valance.temporaires.v1") }
     }
+    @ObservationIgnored private var tacheInventaire: Task<Void, Never>?
     @ObservationIgnored private var degagementsEpisode = 0
     @ObservationIgnored private var echecsEpisode: Set<String> = []
     @ObservationIgnored private var finRangement = Date.distantPast
@@ -159,6 +160,7 @@ final class Controleur {
 
     func arreter() {
         tacheRepli?.cancel()
+        tacheInventaire?.cancel()
         tachesFond.forEach { $0.cancel() }
         tachesFond.removeAll()
         for o in observateurs {
@@ -200,7 +202,8 @@ final class Controleur {
             case .appliquer(let v):
                 visibilite = v
                 // La flèche est la frontière : une icône ⌘-glissée entre le séparateur et elle doit être masquée aussi.
-                if !v.estRevelee, rangementEnCours == nil, accessibiliteAccordee, iconesEntreSeparateurEtFleche() {
+                if !v.estRevelee, rangementEnCours == nil, accessibiliteAccordee, reglages.inventaireActive,
+                   iconesEntreSeparateurEtFleche() {
                     masquerCellesDeGauche()
                 } else {
                     appliquerLongueurs()
@@ -429,20 +432,28 @@ final class Controleur {
         guard !enAttente.isEmpty || !temporaires.isEmpty, reglages.inventaireActive,
               ecrans.contains(where: { $0.largeurGaucheEncoche == nil }) else { return }
         differer(delai) { [weak self] in
-            guard let self else { return }
+            // Inventaire pas encore relu (barre révélée au démarrage, par exemple) : rien à décider, on garde les listes.
+            guard let self, !self.icones.isEmpty, self.dernierReleve != nil else { return }
+            // Rangement sans geste de l'utilisateur : pas pendant qu'il tient la souris ou qu'un menu est ouvert.
+            if Self.utilisateurOccupe() { self.reprendreAttente(dans: 5); return }
             for (cle, s) in self.enAttente { if let i = self.icones.first(where: { $0.cle == cle }) { self.ranger(i, vers: s) } }
             // Chacune est lâchée juste à droite de la flèche : en commençant par la dernière écartée, l'ordre revient.
+            // Seules quittent la liste celles qu'on remet vraiment (ou déjà revenues) ; les absentes attendent le suivant.
+            var traitees: Set<String> = []
             for cle in self.temporaires.reversed() {
-                if let i = self.icones.first(where: { $0.cle == cle && $0.section != .visible }) { self.ranger(i, vers: .visible) }
+                guard let i = self.icones.first(where: { $0.cle == cle }) else { continue }
+                traitees.insert(cle)
+                if i.section != .visible { self.ranger(i, vers: .visible) }
             }
-            if !self.temporaires.isEmpty { Journal.app.info("Encoche : \(self.temporaires.count) icône(s) remises en visible") }
-            self.temporaires = []
+            if !traitees.isEmpty { Journal.app.info("Encoche : \(traitees.count) icône(s) remises en visible") }
+            self.temporaires.removeAll { traitees.contains($0) }
         }
     }
 
     /// Flèche sous l'encoche : passe « au clic » l'icône visible la plus à gauche qu'on peut saisir (à droite de
     /// l'encoche). Une à la fois ; l'analyse suivante dit s'il en faut une autre. Faux si rien n'est possible.
-    private func degagerFleche(_ f: Cadre) -> Bool {
+    private func degagerFleche(_ flecheBrute: Cadre) -> Bool {
+        let f = ref(flecheBrute)   // même repère que les icônes (ramenées sur la barre de référence)
         // Positions sûres seulement : barre masquée, inventaire relu au moins une seconde après le dernier rangement.
         guard reglages.inventaireActive, accessibiliteAccordee, rangementEnCours == nil, fileRangement.isEmpty,
               !visibilite.estRevelee, let releve = dernierReleve, releve > finRangement.addingTimeInterval(1),
@@ -480,11 +491,13 @@ final class Controleur {
             Rangement.flecheCachee($0, ecrans: ecrans, hauteurEcranPrincipal: h, hauteurParDefaut: EcransMac.hauteurBarreParDefaut)
         } ?? false
         if !cachee { degagementsEpisode = 0; echecsEpisode = [] }
+        // Les dégagements sont des ⌘-glisser automatiques : on attend que l'utilisateur ait lâché la souris et fermé
+        // ses menus (l'inventaire suivant relance l'analyse).
+        if cachee && Self.utilisateurOccupe() { return }
         // D'abord écarter des icônes visibles (la fin du rangement relance l'analyse) ; à défaut, rétrécir nos affichages.
-        if cachee, let f = barre?.cadreFleche, degagerFleche(f) {
-            flecheCachee = cachee
-            return
-        }
+        // `flecheCachee` n'est pas posé ici : si les dégagements finissent par échouer, les réglages doivent encore
+        // pouvoir s'ouvrir une fois (plus bas).
+        if cachee, let f = barre?.cadreFleche, degagerFleche(f) { return }
         if rangementEnCours != nil { return }
         if let f = barre?.cadreFleche, ajusterExtras(fleche: f, cachee: cachee) {
             differer(0.6) { [weak self] in self?.analyserEncoche() }
@@ -494,6 +507,13 @@ final class Controleur {
         if cachee && !flecheCachee && rangementEnCours == nil && !Autotest.actif { ouvrirReglages() }
         flecheCachee = cachee
         barre?.mettreAJourFleche(visibilite: visibilite, alerte: alerte)
+    }
+
+    /// Bouton de souris enfoncé ou menu ouvert : un ⌘-glisser simulé détournerait le geste en cours.
+    static func utilisateurOccupe() -> Bool {
+        CGEventSource.buttonState(.combinedSessionState, button: .left)
+            || CGEventSource.buttonState(.combinedSessionState, button: .right)
+            || FenetresMac.menuOuvert()
     }
 
     func sourisDansBarre() -> Bool {
@@ -530,17 +550,20 @@ final class Controleur {
 
     private func lancerInventairePeriodique() {
         rafraichirAutorisations()
-        tachesFond.append(Task { @MainActor [weak self] in
+        tacheInventaire?.cancel()   // une seule boucle, même après des bascules rapprochées
+        tacheInventaire = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self, self.reglages.inventaireActive else { return }
                 self.actualiserInventaire()
                 self.surveillerChangements()
                 try? await Task.sleep(for: .seconds(30))
             }
-        })
+        }
     }
 
     private func arreterInventaire() {
+        tacheInventaire?.cancel()
+        tacheInventaire = nil
         icones = []
     }
 
@@ -560,6 +583,7 @@ final class Controleur {
         let cibles = LecteurAccessibilite.cibles().filter { !disjoncteur.estOuvert($0.cle, maintenant: maintenant) }
         let fenetres = FenetresMac.liste(niveau: FenetresMac.niveauBarre, aLEcranSeulement: false)
         let exclure = barre.numerosFenetres
+        let apresRangement = releveApresRangement   // le drapeau retombe avant la fin de cette tâche
         Task { @MainActor [weak self] in
             // Fermeture @Sendable : elle tourne sur la file d'Accessibilité, hors de l'acteur principal.
             let releve = await avecEcheance(6, file: fileAccessibilite) { @Sendable in
@@ -587,7 +611,7 @@ final class Controleur {
             self.dernierReleve = t
             // Au lancement l'analyse passe avant que la flèche ait sa place, et une app peut ajouter une icône à tout
             // moment : on la refait à chaque inventaire.
-            if self.rangementEnCours == nil && !self.releveApresRangement { self.analyserEncoche() }
+            if self.rangementEnCours == nil && !apresRangement { self.analyserEncoche() }
         }
     }
 
@@ -629,7 +653,7 @@ final class Controleur {
                 let ok = await avecEcheance(2, file: fileMenus) { @Sendable in
                     LecteurAccessibilite.choisir(pid: pid, rang: rang, chemin: chemin)
                 }
-                Journal.app.info("Menu relayé, choix \(chemin, privacy: .public) : \(ok == true ? "fait" : "échec", privacy: .public)")
+                Journal.app.info("Menu relayé, choix \(chemin.map(\.indice), privacy: .public) : \(ok == true ? "fait" : "échec", privacy: .public)")
             }
         }
         let menu = relais.construire(entrees)
@@ -793,6 +817,13 @@ final class Controleur {
     }
 
     // MARK: - Rangement (V6)
+
+    /// Choix fait dans les réglages : il l'emporte sur un écart temporaire pour l'encoche (sinon l'icône serait
+    /// remise en visible au branchement d'un écran sans encoche).
+    func rangerParUtilisateur(_ icone: IconeBarre, vers section: ValanceCoeur.Section) {
+        temporaires.removeAll { $0 == icone.cle }
+        ranger(icone, vers: section)
+    }
 
     /// Met l'icône dans la section voulue en la ⌘-glissant. Les demandes s'enchaînent une par une.
     func ranger(_ icone: IconeBarre, vers section: ValanceCoeur.Section) {
@@ -989,11 +1020,11 @@ final class Controleur {
 /// Menu de Valance qui reproduit celui d'une icône cachée ; un choix est rejoué dans le vrai menu.
 @MainActor
 final class RelaisMenu: NSObject {
-    private let rejouer: ([Int]) -> Void
+    private let rejouer: ([PasMenu]) -> Void
 
-    init(rejouer: @escaping ([Int]) -> Void) { self.rejouer = rejouer }
+    init(rejouer: @escaping ([PasMenu]) -> Void) { self.rejouer = rejouer }
 
-    func construire(_ entrees: [EntreeMenu], chemin: [Int] = []) -> NSMenu {
+    func construire(_ entrees: [EntreeMenu], chemin: [PasMenu] = []) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for (i, e) in entrees.enumerated() {
@@ -1002,14 +1033,15 @@ final class RelaisMenu: NSObject {
             item.target = self
             item.isEnabled = e.actif
             item.state = e.coche ? .on : .off
-            item.representedObject = chemin + [i]
-            if !e.enfants.isEmpty { item.submenu = construire(e.enfants, chemin: chemin + [i]) }
+            let ici = chemin + [PasMenu(indice: i, titre: e.titre)]
+            item.representedObject = ici
+            if !e.enfants.isEmpty { item.submenu = construire(e.enfants, chemin: ici) }
             menu.addItem(item)
         }
         return menu
     }
 
     @objc private func choisi(_ item: NSMenuItem) {
-        if let chemin = item.representedObject as? [Int] { rejouer(chemin) }
+        if let chemin = item.representedObject as? [PasMenu] { rejouer(chemin) }
     }
 }

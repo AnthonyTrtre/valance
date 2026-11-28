@@ -113,13 +113,21 @@ enum LecteurAccessibilite {
         return entrees
     }
 
-    /// Rouvre le menu et choisit l'entrée au bout du chemin (indices dans les menus et sous-menus).
-    static func choisir(pid: pid_t, rang: Int, chemin: [Int]) -> Bool {
-        guard let item = item(pid: pid, rang: rang), var menu = ouvrirMenu(item) else { return false }
-        for (n, i) in chemin.enumerated() {
+    /// Rouvre le menu et choisit l'entrée au bout du chemin. Chaque pas est vérifié par son titre : si le menu a
+    /// changé depuis la lecture, on retrouve l'entrée par son titre ou on renonce. Toute sortie sans appui final
+    /// referme le vrai menu (il resterait ouvert hors de vue et capterait le clic suivant).
+    static func choisir(pid: pid_t, rang: Int, chemin: [PasMenu]) -> Bool {
+        guard let item = item(pid: pid, rang: rang), let racine = ouvrirMenu(item) else { return false }
+        var presse = false
+        defer { if !presse { AXUIElementPerformAction(racine, kAXCancelAction as CFString) } }
+        var menu = racine
+        for (n, pas) in chemin.enumerated() {
             let liste = enfants(de: menu)
-            guard liste.indices.contains(i) else { AXUIElementPerformAction(menu, kAXCancelAction as CFString); return false }
-            if n == chemin.count - 1 { return AXUIElementPerformAction(liste[i], kAXPressAction as CFString) == .success }
+            guard let i = CheminMenu.resoudre(pas, titres: liste.map { texte($0, kAXTitleAttribute) ?? "" }) else { return false }
+            if n == chemin.count - 1 {
+                presse = AXUIElementPerformAction(liste[i], kAXPressAction as CFString) == .success
+                return presse
+            }
             guard let sous = enfants(de: liste[i]).first(where: { role(de: $0) == kAXMenuRole }) else { return false }
             menu = sous
         }

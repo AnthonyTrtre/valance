@@ -387,7 +387,7 @@ struct LigneIcone: View {
             Spacer()
             Picker("", selection: Binding(
                 get: { MainActor.assumeIsolated { controleur.enAttente[icone.cle] ?? icone.section } },
-                set: { s in MainActor.assumeIsolated { controleur.ranger(icone, vers: s) } })) {
+                set: { s in MainActor.assumeIsolated { controleur.rangerParUtilisateur(icone, vers: s) } })) {
                 ForEach(sections, id: \.self) { Text($0.libelleCourt).tag($0) }
             }
             .pickerStyle(.segmented)
