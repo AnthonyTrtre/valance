@@ -36,6 +36,15 @@ public struct UtilisationClaude: Equatable, Sendable {
         return UtilisationClaude(semaine: s.0, remiseSemaine: s.1, cinqHeures: c?.0, remiseCinqHeures: c?.1)
     }
 
+    /// Claude Code déconnecté de son compte : il répond, mais sans abonnement ni limites, alors que les limites ne sont
+    /// pas déclarées indisponibles (ce qui est le cas d'une clé d'API).
+    public static func estDeconnecte(_ donnees: Data) -> Bool {
+        guard var o = (try? JSONSerialization.jsonObject(with: donnees)) as? [String: Any] else { return false }
+        if let r = o["response"] as? [String: Any] { o = (r["response"] as? [String: Any]) ?? r }
+        let vide = { (cle: String) in o[cle] == nil || o[cle] is NSNull }
+        return o["rate_limits_available"] as? Bool != false && vide("rate_limits") && vide("subscription_type")
+    }
+
     private static func date(_ texte: String) -> Date? {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

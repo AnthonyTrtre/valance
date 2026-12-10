@@ -26,6 +26,19 @@ struct ClaudeTests {
         #expect(u.bientotEpuise)
     }
 
+    @Test func claudeCodeDeconnecte() {
+        // Réponse réelle de Claude Code 2.1.296 sans connexion (2026-12-09).
+        let deconnecte = """
+        {"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{
+          "session":{"total_cost_usd":0},"subscription_type":null,"rate_limits_available":true,"rate_limits":null}}}
+        """
+        #expect(UtilisationClaude.lire(Data(deconnecte.utf8)) == nil)
+        #expect(UtilisationClaude.estDeconnecte(Data(deconnecte.utf8)))
+        // Une clé d'API (limites indisponibles) ou un compte connecté ne sont pas « déconnectés ».
+        #expect(!UtilisationClaude.estDeconnecte(Data(#"{"rate_limits_available":false,"rate_limits":null}"#.utf8)))
+        #expect(!UtilisationClaude.estDeconnecte(Data(#"{"subscription_type":"max","rate_limits":{"seven_day":{"utilization":14}}}"#.utf8)))
+    }
+
     @Test func sansLimites() {
         #expect(UtilisationClaude.lire(Data(#"{"rate_limits_available":false,"rate_limits":null}"#.utf8)) == nil)
         #expect(UtilisationClaude.lire(Data("pas du json".utf8)) == nil)

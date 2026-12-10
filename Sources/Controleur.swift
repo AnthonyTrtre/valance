@@ -105,6 +105,11 @@ final class Controleur {
         afficherClaude(reglages.afficherClaude)
     }
 
+    /// Bouton « Se connecter à Claude… » des réglages : même chemin que le menu de l'icône.
+    func connecterClaude() {
+        if let claude { claude.connecter() } else { _ = LecteurClaudeCode.ouvrirConnexion() }
+    }
+
     private func afficherClaude(_ oui: Bool) {
         if oui, claude == nil {
             claude = IndicateurClaude()

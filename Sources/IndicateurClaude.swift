@@ -16,6 +16,9 @@ final class IndicateurClaude: NSObject, NSMenuDelegate {
     private var derniere: UtilisationClaude?
     private var releveA: Date?
     private var erreur: String?
+    /// Claude Code installé mais pas connecté à un compte : le menu propose de se connecter.
+    private var deconnecte = false
+    private var attenteConnexion: Task<Void, Never>?
     private var enCours = false
     var surReglages: (() -> Void)?
 
@@ -62,8 +65,8 @@ final class IndicateurClaude: NSObject, NSMenuDelegate {
         let resultat = await Task.detached(priority: .utility) { LecteurClaudeCode.utilisation() }.value
         enCours = false
         switch resultat {
-        case .success(let u): derniere = u; erreur = nil; releveA = Date()
-        case .failure(let e): erreur = e.message
+        case .success(let u): derniere = u; erreur = nil; deconnecte = false; releveA = Date()
+        case .failure(let e): erreur = e.message; deconnecte = e.deconnecte
         }
         afficher()
     }
@@ -106,6 +109,7 @@ final class IndicateurClaude: NSObject, NSMenuDelegate {
             }
         }
         if let e = erreur { menu.addItem(ligne(e)) }
+        if deconnecte { menu.addItem(cible("Se connecter à Claude…", #selector(seConnecter))) }
         menu.addItem(.separator())
         menu.addItem(cible("Actualiser", #selector(actualiser)))
         menu.addItem(cible("Ouvrir l'utilisation sur claude.ai…", #selector(ouvrirClaude)))
@@ -128,6 +132,22 @@ final class IndicateurClaude: NSObject, NSMenuDelegate {
     }
 
     @objc private func actualiser() { Task { await relire() } }
+    @objc private func seConnecter() { connecter() }
+
+    /// Ouvre la connexion de Claude Code dans le Terminal, puis relit toutes les 15 s pendant 5 minutes, jusqu'à ce que
+    /// le pourcentage revienne.
+    func connecter() {
+        if let e = LecteurClaudeCode.ouvrirConnexion() { erreur = e.message; afficher(); return }
+        attenteConnexion?.cancel()
+        attenteConnexion = Task { [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .seconds(15))
+                guard let self, !Task.isCancelled else { return }
+                await self.relire()
+                if !self.deconnecte, self.derniere != nil { return }
+            }
+        }
+    }
     @objc private func ouvrirClaude() {
         if let u = URL(string: "https://claude.ai/settings/usage") { NSWorkspace.shared.open(u) }
     }
@@ -136,6 +156,8 @@ final class IndicateurClaude: NSObject, NSMenuDelegate {
 
 struct ErreurClaude: Error {
     let message: String
+    /// Claude Code répond mais n'est connecté à aucun compte.
+    var deconnecte = false
 }
 
 /// Lance Claude Code en mode SDK (`-p`, entrées et sorties JSON), envoie `initialize` puis `get_usage`, lit la réponse
@@ -159,6 +181,40 @@ enum LecteurClaudeCode {
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
               SecRequirementCreateWithString(texte as CFString, [], &exigence) == errSecSuccess, let exigence else { return false }
         return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), exigence) == errSecSuccess
+    }
+
+    /// Connexion de Claude Code (`claude auth login`) dans une fenêtre du Terminal, pour que l'utilisateur la voie et
+    /// puisse y coller le code si la page le demande. Seul un Claude Code signé par Anthropic est lancé ; la connexion
+    /// elle-même se fait dans le navigateur, sur le site d'Anthropic : Valance ne voit ni mot de passe ni jeton.
+    static func ouvrirConnexion() -> ErreurClaude? {
+        guard let exe = executable() else {
+            return ErreurClaude(message: "Claude Code introuvable : installez-le pour voir l'utilisation de Claude.")
+        }
+        guard signatureValide(exe) else {
+            return ErreurClaude(message: "Claude Code trouvé, mais sa signature n'est pas celle d'Anthropic : Valance ne le lance pas.")
+        }
+        let chemin = exe.path.replacingOccurrences(of: "'", with: "'\\''")
+        let script = """
+            #!/bin/zsh
+            clear
+            echo "Connexion de Claude Code pour Valance : validez dans le navigateur qui s'ouvre."
+            echo
+            '\(chemin)' auth login
+            echo
+            echo "Terminé : Valance va relire votre utilisation. Vous pouvez fermer cette fenêtre."
+            """
+        let fichier = FileManager.default.temporaryDirectory.appendingPathComponent("valance-connexion-claude.command")
+        do {
+            try script.write(to: fichier, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fichier.path)
+        } catch {
+            return ErreurClaude(message: "Impossible de préparer la connexion : \(error.localizedDescription)")
+        }
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+            return ErreurClaude(message: "Terminal introuvable : lancez « claude auth login » vous-même.")
+        }
+        NSWorkspace.shared.open([fichier], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+        return nil
     }
 
     static func utilisation() -> Result<UtilisationClaude, ErreurClaude> {
@@ -206,8 +262,9 @@ enum LecteurClaudeCode {
                 guard let o = (try? JSONSerialization.jsonObject(with: ligne)) as? [String: Any],
                       o["type"] as? String == "control_response",
                       let r = o["response"] as? [String: Any], r["request_id"] as? String == "usage" else { continue }
-                if r["subtype"] as? String != "success" {
-                    return .failure(ErreurClaude(message: "Claude Code n'est pas connecté : lancez « claude auth login » dans le Terminal."))
+                let horsConnexion = ErreurClaude(message: "Claude Code n'est connecté à aucun compte Claude.", deconnecte: true)
+                if r["subtype"] as? String != "success" || UtilisationClaude.estDeconnecte(Data(ligne)) {
+                    return .failure(horsConnexion)
                 }
                 return UtilisationClaude.lire(Data(ligne)).map { .success($0) }
                     ?? .failure(ErreurClaude(message: "Pas de limite hebdomadaire pour ce compte (clé d'API ?)."))
