@@ -135,8 +135,12 @@ struct VueGeneral: View {
             Section("Utilisation de Claude") {
                 Toggle("Afficher le % restant de la semaine dans la barre", isOn: controleur.liaison(\.afficherClaude))
                 Text("Valance le demande à Claude Code toutes les 10 minutes, sans message au modèle ni jeton manipulé : "
-                     + "Claude Code doit être installé et connecté (« claude auth login » dans le Terminal). C'est lui qui "
+                     + "Claude Code doit être installé et connecté à votre compte. C'est lui qui "
                      + "contacte Anthropic. Orange sous 20 % restants.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Se connecter à Claude…") { controleur.connecterClaude() }
+                Text("Ouvre la connexion de Claude Code dans le Terminal : validez dans le navigateur, sur le site "
+                     + "d'Anthropic (Valance ne voit ni mot de passe ni jeton). Le pourcentage revient en moins d'une minute.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Démarrage") {
